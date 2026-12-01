@@ -4,6 +4,7 @@ Run from the repository root with: python -m backend.app
 The API reuses the existing Oracle connection helper in database/connection.py.
 """
 from pathlib import Path
+import math
 import sys
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -179,6 +180,95 @@ def deactivate_customer(customer_id):
             "message": "Customer deactivated.",
             "customer_id": customer_id,
         })
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+
+@app.get("/api/transactions")
+def transactions():
+    """List recent transactions with their customer, currency, and user names."""
+    rows = query_rows(
+        """SELECT t.TransactionID, t.CustomerID, c.Name AS CustomerName,
+                  t.CurrencyID, cu.Name AS CurrencyName,
+                  t.UserID, u.Username, t.TransactionType, t.Amount,
+                  t.Rate, t.TotalAmount, t.Description,
+                  t.TransactionDate, t.TransactionTime
+           FROM Transactions t
+           JOIN Customers c ON c.CustomerID = t.CustomerID
+           JOIN Currencies cu ON cu.CurrencyID = t.CurrencyID
+           JOIN Users u ON u.UserID = t.UserID
+           ORDER BY t.TransactionID DESC"""
+    )
+    return jsonify(rows)
+
+
+@app.post("/api/transactions")
+def create_transaction():
+    """Create a currency transaction in Oracle Database."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON object is required."}), 400
+
+    try:
+        customer_id = int(data.get("customer_id"))
+        currency_id = int(data.get("currency_id"))
+        user_id = int(data.get("user_id"))
+        amount = float(data.get("amount"))
+        rate = float(data.get("rate"))
+    except (TypeError, ValueError):
+        return jsonify({
+            "error": "customer_id, currency_id, user_id, amount, and rate must be valid numbers."
+        }), 400
+
+    if min(customer_id, currency_id, user_id) <= 0:
+        return jsonify({"error": "Customer, currency, and user IDs must be positive."}), 400
+    if not math.isfinite(amount) or not math.isfinite(rate) or amount <= 0 or rate <= 0:
+        return jsonify({"error": "Amount and rate must be positive valid numbers."}), 400
+
+    transaction_type = str(data.get("transaction_type", "")).strip().upper()
+    if transaction_type not in {"BUY", "SELL"}:
+        return jsonify({"error": "transaction_type must be BUY or SELL."}), 400
+
+    description = data.get("description")
+    if description is not None:
+        description = str(description).strip() or None
+
+    total_amount = round(amount * rate, 2)
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            transaction_id = cursor.var(oracledb.NUMBER)
+            cursor.execute(
+                """INSERT INTO Transactions
+                   (CustomerID, CurrencyID, UserID, TransactionType,
+                    Amount, Rate, TotalAmount, Description)
+                   VALUES
+                   (:customer_id, :currency_id, :user_id, :transaction_type,
+                    :amount, :rate, :total_amount, :description)
+                   RETURNING TransactionID INTO :transaction_id""",
+                {
+                    "customer_id": customer_id,
+                    "currency_id": currency_id,
+                    "user_id": user_id,
+                    "transaction_type": transaction_type,
+                    "amount": amount,
+                    "rate": rate,
+                    "total_amount": total_amount,
+                    "description": description,
+                    "transaction_id": transaction_id,
+                },
+            )
+            new_id = int(transaction_id.getvalue()[0])
+        connection.commit()
+        return jsonify({
+            "message": "Transaction created.",
+            "transaction_id": new_id,
+            "total_amount": total_amount,
+        }), 201
     except Exception:
         connection.rollback()
         raise
