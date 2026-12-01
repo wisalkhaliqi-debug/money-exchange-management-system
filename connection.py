@@ -3,7 +3,7 @@ import oracledb
 def get_connection():
     try:
         connection = oracledb.connect(
-            user="YOUR_USERNAME",
+            user="YOUR_USERNAM",
             password="YOUR_PASSWORD",
             dsn="localhost:1521/orclpdb"
         )
