@@ -9,5 +9,9 @@ A smart financial management system for currency exchange businesses.
 - Tkinter
 - GitHub
 
-## Developer
-Abdul Qadir Wisal
+## Developers
+ Lader: Abdul Qadir Wisal
+Mimbers:
+1:Ruknaldin Noori
+2:MohmmadEwaz
+3:Yaser
