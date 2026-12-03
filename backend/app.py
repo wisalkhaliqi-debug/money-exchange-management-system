@@ -241,6 +241,57 @@ def create_transaction():
     connection = get_connection()
     try:
         with connection.cursor() as cursor:
+            # Resolve AFN by its symbol; do not assume a fixed CurrencyID.
+            cursor.execute(
+                "SELECT CurrencyID FROM Currencies WHERE Symbol = 'AFN'"
+            )
+            afn_row = cursor.fetchone()
+            if not afn_row:
+                connection.rollback()
+                return jsonify({"error": "AFN currency is not configured."}), 400
+            afn_currency_id = int(afn_row[0])
+
+            if currency_id == afn_currency_id:
+                connection.rollback()
+                return jsonify({
+                    "error": "Choose a foreign currency; AFN is the settlement currency."
+                }), 400
+
+            # BUY: sarafi receives foreign currency and pays AFN.
+            # SELL: sarafi gives foreign currency and receives AFN.
+            outgoing_currency_id = (
+                afn_currency_id if transaction_type == "BUY" else currency_id
+            )
+
+            # Serialize updates for the two affected currency balances.
+            for locked_currency_id in sorted({afn_currency_id, currency_id}):
+                cursor.execute(
+                    """SELECT CurrencyID FROM Currencies
+                       WHERE CurrencyID = :currency_id FOR UPDATE""",
+                    {"currency_id": locked_currency_id},
+                )
+                if cursor.fetchone() is None:
+                    connection.rollback()
+                    return jsonify({"error": "Selected currency was not found."}), 404
+
+            cursor.execute(
+                """SELECT CurrentBalance
+                   FROM CashSummary
+                   WHERE CurrencyID = :currency_id""",
+                {"currency_id": outgoing_currency_id},
+            )
+            balance_row = cursor.fetchone()
+            current_balance = float(balance_row[0]) if balance_row else 0.0
+            outgoing_amount = total_amount if transaction_type == "BUY" else amount
+            if current_balance < outgoing_amount:
+                connection.rollback()
+                return jsonify({
+                    "error": "Insufficient cash balance.",
+                    "currency_id": outgoing_currency_id,
+                    "available": current_balance,
+                    "required": outgoing_amount,
+                }), 400
+
             transaction_id = cursor.var(oracledb.NUMBER)
             cursor.execute(
                 """INSERT INTO Transactions
@@ -263,9 +314,34 @@ def create_transaction():
                 },
             )
             new_id = int(transaction_id.getvalue()[0])
+
+            foreign_direction = "IN" if transaction_type == "BUY" else "OUT"
+            afn_direction = "OUT" if transaction_type == "BUY" else "IN"
+            cursor.executemany(
+                """INSERT INTO CashMovements
+                   (TransactionID, CurrencyID, Direction, Amount, Description)
+                   VALUES (:transaction_id, :currency_id, :direction, :amount, :description)""",
+                [
+                    {
+                        "transaction_id": new_id,
+                        "currency_id": currency_id,
+                        "direction": foreign_direction,
+                        "amount": amount,
+                        "description": f"{transaction_type} foreign currency",
+                    },
+                    {
+                        "transaction_id": new_id,
+                        "currency_id": afn_currency_id,
+                        "direction": afn_direction,
+                        "amount": total_amount,
+                        "description": f"{transaction_type} AFN settlement",
+                    },
+                ],
+            )
+
         connection.commit()
         return jsonify({
-            "message": "Transaction created.",
+            "message": "Transaction and cash movements created.",
             "transaction_id": new_id,
             "total_amount": total_amount,
         }), 201
