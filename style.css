@@ -1378,3 +1378,19 @@ tbody tr:hover {
         padding: 20px;
     }
 }
+
+
+/* CUSTOMER MANAGEMENT ACTIONS */
+.customer-form-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.btn-secondary { background:#e8eef8; color:#36516f; border:1px solid #d5e0ef; }
+.btn-secondary:hover { background:#dce7f6; }
+.customer-actions { white-space:nowrap; display:flex; gap:6px; align-items:center; }
+.btn-small { padding:7px 10px; font-size:11px; border-radius:8px; border:1px solid transparent; }
+.btn-view { background:#e8f2ff; color:#2168c7; border-color:#cfe2ff; }
+.btn-edit { background:#fff4df; color:#9b6500; border-color:#f6dfae; }
+.btn-delete { background:#ffebee; color:#c52f49; border-color:#ffd0d8; }
+.customer-status { display:inline-block; padding:5px 9px; border-radius:20px; color:#087b58; background:#e4f8f0; font-size:11px; font-weight:700; }
+.customer-empty { text-align:center; padding:25px; color:#8293aa; }
+#customersTable td { vertical-align:middle; }
+
+.customer-inactive-note { color:#9b6500; font-size:11px; font-weight:700; }
