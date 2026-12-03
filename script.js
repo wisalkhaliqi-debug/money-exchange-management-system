@@ -41,6 +41,7 @@ function saveData(key, value) {
 }
 
 let rates = getData("rates", defaultRates);
+let currencies = [];
 let users = getData("users", defaultUsers);
 
 let transactions = getData("transactions", []);
@@ -126,7 +127,6 @@ function showApplication() {
 
     showPage("dashboard");
     refreshAll();
-    loadCustomersFromApi();
 }
 
 /* FIXED LOGIN: IDs MATCH YOUR HTML */
@@ -261,19 +261,25 @@ function calculateExchange() {
     const from = $("fromCurrency")?.value;
     const to = $("toCurrency")?.value;
     const amount = number($("exchangeAmount")?.value);
+    const fromCurrency = currencies.find(item => item.symbol === from);
+    const toCurrency = currencies.find(item => item.symbol === to);
 
-    if (!from || !to || !rates[from] || !rates[to]) return;
+    if (!from || !to || !fromCurrency || !toCurrency) return;
 
-    const result = amount / rates[from] * rates[to];
-    const rate = rates[to] / rates[from];
+    // Rates are quoted in AFN per one unit of foreign currency.
+    // When giving a currency to the exchanger use its Buy Rate;
+    // when receiving a currency from the exchanger use its Sell Rate.
+    const amountInAfn = from === "AFN"
+        ? amount
+        : amount * Number(fromCurrency.buyrate);
+    const result = to === "AFN"
+        ? amountInAfn
+        : amountInAfn / Number(toCurrency.sellrate);
+    const rate = amount > 0 ? result / amount : 0;
 
-    if ($("resultAmount")) {
-        $("resultAmount").textContent = formatMoney(result);
-    }
-
+    if ($("resultAmount")) $("resultAmount").textContent = formatMoney(result);
     if ($("resultRate")) {
-        $("resultRate").textContent =
-            `Exchange Rate: 1 ${from} = ${formatMoney(rate)} ${to}`;
+        $("resultRate").textContent = `Exchange Rate: 1 ${from} = ${formatMoney(rate)} ${to}`;
     }
 }
 
@@ -282,27 +288,101 @@ function calculateExchange() {
     $(id)?.addEventListener("change", calculateExchange);
 });
 
-/* 7. EXCHANGE RATES */
+/* 7. EXCHANGE RATES - ORACLE DATABASE */
+
+function populateCurrencySelect(select, keepAll = false) {
+    if (!select) return;
+    const previous = select.value;
+    const prefix = keepAll ? '<option value="ALL">All Currencies</option>' : '';
+    select.innerHTML = prefix + currencies
+        .filter(item => String(item.status || "Active").toLowerCase() === "active")
+        .map(item => `<option value="${escapeHTML(item.symbol)}">${escapeHTML(item.symbol)} - ${escapeHTML(item.name)}</option>`)
+        .join("");
+    if (previous && [...select.options].some(option => option.value === previous)) {
+        select.value = previous;
+    }
+}
+
+function renderCurrencyRates() {
+    const table = $("currencyRatesTable");
+    if (!table) return;
+    table.innerHTML = currencies.map(item => `
+        <tr>
+            <td>${escapeHTML(item.name)}</td>
+            <td>${escapeHTML(item.symbol)}</td>
+            <td>${formatMoney(item.buyrate)}</td>
+            <td>${formatMoney(item.sellrate)}</td>
+            <td>${escapeHTML(item.status)}</td>
+        </tr>
+    `).join("") || '<tr><td colspan="5">No currencies found.</td></tr>';
+}
+
+async function loadCurrenciesFromApi() {
+    try {
+        const response = await fetch("/api/currencies", { cache: "no-store" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !Array.isArray(result)) {
+            throw new Error(result.error || "Could not load currencies from Oracle.");
+        }
+        currencies = result;
+        // Keep the legacy currency map populated for other existing modules.
+        rates = {};
+        currencies.forEach(item => { rates[item.symbol] = Number(item.sellrate); });
+        ["rateCurrency", "fromCurrency", "toCurrency", "transactionCurrency",
+         "remittanceCurrency", "cashCurrency", "debtCurrency", "receivableCurrency",
+         "depositCurrency", "advanceCurrency", "reportCurrency"].forEach(id => {
+            const select = $(id);
+            if (select) populateCurrencySelect(select, id === "reportCurrency");
+        });
+        renderCurrencyRates();
+        syncRateInputs();
+        calculateExchange();
+    } catch (error) {
+        console.error("Currency API load failed:", error);
+        if ($("currencyRatesTable")) {
+            $("currencyRatesTable").innerHTML = `<tr><td colspan="5">${escapeHTML(error.message)}</td></tr>`;
+        }
+        showMessage("د اسعارو معلومات له Oracle څخه ونه لوستل شول. Flask او Oracle وګورئ.\n\n" + error.message);
+    }
+}
+
+function syncRateInputs() {
+    const selected = currencies.find(item => item.symbol === $("rateCurrency")?.value);
+    if (!selected) return;
+    $("buyRateValue").value = selected.buyrate;
+    $("sellRateValue").value = selected.sellrate;
+}
+
+$("rateCurrency")?.addEventListener("change", syncRateInputs);
 
 if ($("rateForm")) {
-    $("rateForm").addEventListener("submit", function (event) {
+    $("rateForm").addEventListener("submit", async function (event) {
         event.preventDefault();
-
-        const currency = $("rateCurrency").value;
-        const value = number($("rateValue").value);
-
-        if (value <= 0) {
-            showMessage("Enter a valid exchange rate.");
-            return;
+        const selected = currencies.find(item => item.symbol === $("rateCurrency").value);
+        const buyRate = Number($("buyRateValue").value);
+        const sellRate = Number($("sellRateValue").value);
+        if (!selected) return showMessage("Select a valid currency.");
+        if (!Number.isFinite(buyRate) || !Number.isFinite(sellRate) || buyRate <= 0 || sellRate <= 0) {
+            return showMessage("Both Buy Rate and Sell Rate must be greater than zero.");
         }
-
-        rates[currency] = value;
-        saveData("rates", rates);
-
-        showMessage("Exchange rate updated successfully.");
-        $("rateForm").reset();
-
-        calculateExchange();
+        const button = $("updateRatesBtn");
+        if (button) button.disabled = true;
+        try {
+            const response = await fetch(`/api/currencies/${selected.currencyid}/rates`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ buy_rate: buyRate, sell_rate: sellRate })
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.error || "Could not update currency rates.");
+            await loadCurrenciesFromApi();
+            showMessage("Buy Rate and Sell Rate were saved to Oracle successfully.");
+        } catch (error) {
+            console.error("Currency rate update failed:", error);
+            showMessage("د اسعارو نرخونه Oracle ته ثبت نه شول.\n\n" + error.message);
+        } finally {
+            if (button) button.disabled = false;
+        }
     });
 }
 
@@ -946,6 +1026,8 @@ function renderCustomers() {
 
 $("customerSearch")?.addEventListener("input", renderCustomers);
 
+/* Load authoritative customer records from Oracle through the Flask API. */
+loadCustomersFromApi();
 
 /* 18. USER MANAGEMENT */
 
@@ -1451,3 +1533,4 @@ function refreshAll() {
 
 persistAll();
 refreshAll();
+loadCurrenciesFromApi();
