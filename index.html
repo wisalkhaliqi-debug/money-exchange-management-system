@@ -327,37 +327,39 @@
 
                 <!-- EXCHANGE RATES -->
                 <section id="rates" class="page">
-
                     <div class="panel">
                         <div class="panel-header">
                             <h3>Exchange Rates</h3>
                         </div>
-
                         <form id="rateForm">
                             <div class="form-grid">
-
                                 <div class="form-group">
-                                    <label>Currency</label>
+                                    <label for="rateCurrency">Currency</label>
                                     <select id="rateCurrency" required>
-                                        <option value="USD">USD</option>
-                                        <option value="AFN">AFN</option>
-                                        <option value="EUR">EUR</option>
-                                        <option value="PKR">PKR</option>
-                                        <option value="INR">INR</option>
+                                        <option value="">Loading currencies...</option>
                                     </select>
                                 </div>
-
                                 <div class="form-group">
-                                    <label>Exchange Rate</label>
-                                    <input type="number" id="rateValue" step="any" required>
+                                    <label for="buyRateValue">Buy Rate</label>
+                                    <input type="number" id="buyRateValue" min="0.000001" step="any" placeholder="Enter buy rate" required>
                                 </div>
-
+                                <div class="form-group">
+                                    <label for="sellRateValue">Sell Rate</label>
+                                    <input type="number" id="sellRateValue" min="0.000001" step="any" placeholder="Enter sell rate" required>
+                                </div>
                             </div>
-
-                            <button type="submit" class="btn btn-primary">Update Rate</button>
+                            <button type="submit" class="btn btn-primary" id="updateRatesBtn">Update Rates</button>
                         </form>
                     </div>
-
+                    <div class="panel">
+                        <div class="panel-header"><h3>Current Currency Rates</h3></div>
+                        <div class="table-responsive">
+                            <table>
+                                <thead><tr><th>Currency</th><th>Symbol</th><th>Buy Rate</th><th>Sell Rate</th><th>Status</th></tr></thead>
+                                <tbody id="currencyRatesTable"><tr><td colspan="5">Loading...</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
                 </section>
 
                 <!-- NEW TRANSACTION -->
